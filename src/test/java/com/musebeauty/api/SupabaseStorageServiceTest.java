@@ -51,4 +51,22 @@ class SupabaseStorageServiceTest {
 
     server.verify();
   }
+
+  @Test
+  void copiesImportedImageBytesIntoConfiguredPublicBucket() {
+    byte[] image = new byte[] {(byte) 0x89, 'P', 'N', 'G'};
+    RestClient.Builder builder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    server.expect(requestTo(org.hamcrest.Matchers.startsWith(PROJECT_URL + "/storage/v1/object/product-images/products/")))
+        .andExpect(method(HttpMethod.POST)).andExpect(header("apikey", "sb_secret_test"))
+        .andExpect(headerDoesNotExist(HttpHeaders.AUTHORIZATION))
+        .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content().bytes(image))
+        .andRespond(withSuccess());
+    SupabaseStorageService storage = new SupabaseStorageService(builder, PROJECT_URL, "sb_secret_test", "", "product-images");
+
+    String publicUrl = storage.uploadImportedProductImage(image, "image/png");
+
+    assertThat(publicUrl).startsWith(PROJECT_URL + "/storage/v1/object/public/product-images/products/").endsWith(".png");
+    server.verify();
+  }
 }

@@ -30,6 +30,7 @@ class AuthorizationTest {
   @MockBean CustomerProfileService profiles;
   @MockBean JwtDecoder decoder;
   @MockBean SupabaseStorageService storage;
+  @MockBean ProductImportService productImport;
 
   @Test void customerDataRequiresSupabaseToken() throws Exception { mvc.perform(get("/api/account/me")).andExpect(status().isUnauthorized()); }
   @Test void adminEndpointsRequireSupabaseToken() throws Exception { mvc.perform(get("/api/admin/products")).andExpect(status().isUnauthorized()); }
@@ -58,6 +59,14 @@ class AuthorizationTest {
         .andExpect(status().isBadRequest());
   }
   @Test @WithMockUser(roles="CUSTOMER") void customerCannotAccessAdminCatalog() throws Exception { mvc.perform(get("/api/admin/products")).andExpect(status().isForbidden()); }
+  @Test void catalogueImportRequiresAdminToken() throws Exception {
+    mvc.perform(post("/api/admin/products/import").contentType("application/json").content("{\"rows\":[]}"))
+        .andExpect(status().isUnauthorized());
+  }
+  @Test @WithMockUser(roles="CUSTOMER") void customerCannotImportCatalogue() throws Exception {
+    mvc.perform(post("/api/admin/products/import").contentType("application/json").content("{\"rows\":[]}"))
+        .andExpect(status().isForbidden());
+  }
   @Test @WithMockUser(roles="CUSTOMER") void customerCannotRequestProductImageUpload() throws Exception {
     mvc.perform(post("/api/admin/storage/product-images/upload-url").contentType("application/json").content("{\"contentType\":\"image/png\"}")).andExpect(status().isForbidden());
   }
@@ -72,19 +81,21 @@ class AuthorizationTest {
   }
   @Test @WithMockUser(roles="CUSTOMER") void customerCannotEditProductVariant() throws Exception {
     mvc.perform(put("/api/admin/products/7/variants/15").contentType("application/json")
-        .content("{\"sku\":\"SERUM-30\",\"optionName\":\"Size\",\"optionValue\":\"30ml\",\"priceMinor\":1299}"))
+        .content("{\"optionName\":\"Size\",\"optionValue\":\"30ml\",\"priceMinor\":1299}"))
         .andExpect(status().isForbidden());
   }
-  @Test @WithMockUser(roles="ADMIN") void adminCanEditVariantPricingAndSku() throws Exception {
-    when(db.update(contains("update product_variants set sku="), any(Object[].class))).thenReturn(1);
+  @Test @WithMockUser(roles="ADMIN") void adminCanEditVariantWithoutChangingBackendSku() throws Exception {
+    when(db.queryForList(contains("select sku from product_variants"), any(Object[].class))).thenReturn(List.of(java.util.Map.of("sku","123456789012")));
+    when(db.update(contains("update product_variants set option_name="), any(Object[].class))).thenReturn(1);
     mvc.perform(put("/api/admin/products/7/variants/15").contentType("application/json")
-        .content("{\"sku\":\"SERUM-30\",\"optionName\":\"Size\",\"optionValue\":\"30ml\",\"priceMinor\":1299}"))
+        .content("{\"sku\":\"999999999999\",\"optionName\":\"Size\",\"optionValue\":\"30ml\",\"priceMinor\":1299}"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.variantId").value(15))
+        .andExpect(jsonPath("$.sku").value("123456789012"))
         .andExpect(jsonPath("$.priceMinor").value(1299));
   }
   @Test @WithMockUser(roles="ADMIN") void invalidVariantUpdateIsRejected() throws Exception {
     mvc.perform(put("/api/admin/products/7/variants/15").contentType("application/json")
-        .content("{\"sku\":\"\",\"optionName\":\"Size\",\"optionValue\":\"30ml\",\"priceMinor\":1299}"))
+        .content("{\"optionName\":\"\",\"optionValue\":\"30ml\",\"priceMinor\":1299}"))
         .andExpect(status().isBadRequest());
   }
   @Test @WithMockUser(roles="ADMIN") void adminsCanReadAdminCatalog() throws Exception {

@@ -74,4 +74,33 @@ class SupabaseStorageService {
     return Map.of("bucket", bucket, "path", path, "contentType", contentType,
         "signedUrl", signedUrl, "token", token, "publicUrl", publicUrl, "expiresInSeconds", 7200);
   }
+
+  String uploadImportedProductImage(byte[] bytes, String contentType) {
+    String extension = switch (contentType) {
+      case "image/jpeg" -> "jpg";
+      case "image/png" -> "png";
+      case "image/webp" -> "webp";
+      case "image/avif" -> "avif";
+      default -> throw new IllegalArgumentException("Unsupported image type");
+    };
+    if (projectUrl.isBlank() || storageApiKey.isBlank())
+      throw new IllegalStateException("Product image uploads are not configured");
+    String path = "products/" + UUID.randomUUID() + "." + extension;
+    String encodedBucket = UriUtils.encodePathSegment(bucket, java.nio.charset.StandardCharsets.UTF_8);
+    String encodedPath = UriUtils.encodePath(path, java.nio.charset.StandardCharsets.UTF_8);
+    try {
+      client.post().uri(projectUrl + "/storage/v1/object/" + encodedBucket + "/" + encodedPath)
+          .headers(headers -> {
+            headers.set("apikey", storageApiKey);
+            if (legacyServiceRoleKey) headers.set(HttpHeaders.AUTHORIZATION, "Bearer " + storageApiKey);
+            headers.set("x-upsert", "false");
+          })
+          .contentType(MediaType.parseMediaType(contentType))
+          .body(bytes)
+          .retrieve().toBodilessEntity();
+    } catch (org.springframework.web.client.RestClientException ex) {
+      throw new IllegalStateException("Unable to save the image to product storage", ex);
+    }
+    return projectUrl + "/storage/v1/object/public/" + encodedBucket + "/" + encodedPath;
+  }
 }
