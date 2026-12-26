@@ -67,7 +67,7 @@ Routes are prefixed with `/api`; errors use JSON fields `timestamp`, `status`, `
 | `POST /account/addresses`, `DELETE /account/addresses/{id}` | Customer | Manage own addresses |
 | `GET /basket`, `PUT /basket/lines`, `DELETE /basket/lines/{variantId}` | Customer | Manage own basket |
 | `POST /orders?addressId={id}`, `GET /orders`, `GET /orders/{id}` | Customer | Place an internal order and view own order history |
-| `GET/POST /admin/products`, `POST /admin/products/import`, `PUT /admin/products/{id}`, `PATCH /admin/products/{id}/active` | Admin | List (including each product's active state), create, independently import CSV rows, edit and activate/deactivate products |
+| `GET/POST /admin/products`, `POST /admin/products/import`, `POST /admin/products/import-file`, `PUT /admin/products/{id}`, `PATCH /admin/products/{id}/active` | Admin | List (including each product's active state), create, import normalized rows or CSV/XLSX files, edit and activate/deactivate products |
 | `POST /admin/products/{id}/variants`, `PUT /admin/products/{productId}/variants/{variantId}`, `PUT /admin/inventory/{variantId}` | Admin | Add a variant with a backend-generated SKU, edit its options/price without changing SKU, and update its stock |
 | `GET /admin/orders`, `PATCH /admin/orders/{id}/status` | Admin | Review orders and advance eligible order statuses |
 | `POST /admin/storage/product-images/upload-url` | Admin | Issue a short-lived signed upload URL for a generated product image path |
@@ -82,15 +82,15 @@ Create the `product-images` bucket in the Supabase dashboard; this API does not 
 
 An authenticated ADMIN posts `{ "contentType": "image/webp" }` to `/api/admin/storage/product-images/upload-url`. The backend generates `products/<uuid>.<ext>` and asks Storage for a signed upload URL using its server-only service credential. The browser uploads bytes directly to Storage with Supabase's signed-upload client method (for example `uploadToSignedUrl(path, token, file)`), not through Spring. The response includes `bucket`, `path`, `contentType`, `signedUrl`, `token`, `publicUrl`, and `expiresInSeconds`; the signed URL/token is a temporary bearer capability, so do not log or share it. Store the returned public URL or path in the product's existing `imageUrl` field. Supabase signed upload URLs are valid for two hours; see [Supabase upload documentation](https://supabase.com/docs/guides/storage/uploads/standard-uploads) and [signed upload API](https://supabase.com/docs/reference/javascript/file-buckets-createsigneduploadurl).
 
-## Staff catalogue CSV import
+## Staff catalogue import
 
-`POST /api/admin/products/import` requires an authenticated ADMIN bearer token and accepts normalized UTF-8 CSV rows as JSON. The browser reads and parses the CSV; each request row preserves its source CSV row number. The header row, in this exact order and spelling, is:
+Both import routes require a valid signed-in Supabase access token and an `ADMIN` role in this API's `customers` table. `POST /api/admin/products/import` accepts normalized rows as JSON. `POST /api/admin/products/import-file` accepts a multipart form field named `file` and reads `.csv` and `.xlsx` files directly. XLSX imports use the `Products` sheet when present (otherwise the first sheet). Headers are matched without case or underscore differences, so the supplied beauty template is accepted. Required columns are `brand`, `name`, `Slug`, `price`, and `stock`.
 
 ```csv
-Slug,name,description,pet,category,price,stock,weight_grams,badge,featured,image_url,image_alt
+brand,name,Slug,category,badge,description,ingredients,image_url,price,stock,option_name,option_value
 ```
 
-The current importer maps `pet` to the product's required `brand`, `badge` to the product `tag`, and `category` to an active category name or slug. Blank category and `weight_grams` are allowed. Blank `featured` is false; accepted values are `true`/`false` or `1`/`0`. Each imported product receives the default `Standard` / `One size` variant. `price` is GBP with at most two decimal places; `stock` is a whole number. Product fields follow existing limits: pet/brand 100 characters, name 180, slug 200 lowercase alphanumeric words separated by single hyphens, description 4000, badge/tag 40, image URL 2000, image alt 500; price £0–£100,000; stock 0–1,000,000; weight 0–1,000,000 grams. A batch has at most 500 product rows by default (`CATALOG_IMPORT_MAX_ROWS`).
+`brand` maps to the product brand field. The pet site's `pet` column has no equivalent in this beauty catalog; beauty imports must use `brand`. `category` maps to the beauty category and must match an active category name or slug. `badge` maps to the product tag, `ingredients` is saved, and `option_name` / `option_value` set the first variant (defaulting to `Standard` / `One size`). Blank category is allowed. `price` is GBP with at most two decimal places; `stock` is a whole number. A batch has at most 500 product rows by default (`CATALOG_IMPORT_MAX_ROWS`), and a file can be at most 15 MB by default (`CATALOG_IMPORT_MAX_FILE_SIZE`).
 
 Example request:
 
@@ -98,14 +98,26 @@ Example request:
 {
   "rows": [{
     "rowNumber": 2, "slug": "rose-serum", "name": "Rose Serum",
-    "description": "Hydrating serum", "pet": "Muse Beauty", "category": "serums",
+    "description": "Hydrating serum", "brand": "Muse Beauty", "category": "serums",
     "price": "19.95", "stock": "12", "weightGrams": "50", "badge": "New",
     "featured": "true", "imageUrl": "https://images.example/rose.png", "imageAlt": "Rose serum bottle"
   }]
 }
 ```
 
+For a file upload, send the same template as multipart form data:
+
+```sh
+curl -X POST 'https://your-api.example/api/admin/products/import-file' \
+  -H 'Authorization: Bearer <supabase-access-token>' \
+  -F 'file=@Bulk upload template.xlsx'
+```
+
 Response is `{ "results": [...] }`. Every result includes `rowNumber`, `status` (`success` or `failure`), `sku`, `productId`, `imageUrl`, and `errors` (each error has `field`, stable `code`, and readable `message`). Successful rows return the generated SKU, database product ID, and cloud image URL (or null without an image). Failed rows have null SKU/ID/image URL and one or more field errors. Rows commit independently, so a bad row does not roll back successful neighbors.
+
+### Admin access
+
+All `/api/admin/**` routes require the caller's local `customers.role` to be `ADMIN`. The role is loaded from the database using the Supabase token's user ID; a normal authenticated Supabase account is not automatically an admin. To grant access, set both `BOOTSTRAP_ADMIN_USER_ID` (the existing Supabase Auth user's UUID) and `BOOTSTRAP_ADMIN_EMAIL` for a backend start; the startup bootstrap promotes that matching account to `ADMIN`. Otherwise, an authorized database operator can update that customer's `role` to `ADMIN`. A `403 Forbidden` means authentication succeeded but the stored role is not `ADMIN`; `401 Unauthorized` means the access token is missing or invalid.
 
 The unique product key is `products.slug`; an existing slug or an earlier successfully created row with the same slug fails with `DUPLICATE_SLUG`. Product name is not unique. The backend generates a random 12-digit, digits-only SKU for each variant and checks it against the database's global unique SKU constraint. SKU is absent from import, product-create, and variant-create request bodies; variant updates cannot change an existing SKU. Create responses include the generated SKU, and admin catalog reads continue returning it.
 

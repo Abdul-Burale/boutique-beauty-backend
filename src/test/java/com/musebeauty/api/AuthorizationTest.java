@@ -2,6 +2,8 @@ package com.musebeauty.api;
 
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -20,6 +22,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.MockMultipartFile;
 
 @WebMvcTest(ApiController.class)
 @Import({SecurityConfig.class,ApiErrors.class})
@@ -66,6 +69,37 @@ class AuthorizationTest {
   @Test @WithMockUser(roles="CUSTOMER") void customerCannotImportCatalogue() throws Exception {
     mvc.perform(post("/api/admin/products/import").contentType("application/json").content("{\"rows\":[]}"))
         .andExpect(status().isForbidden());
+  }
+  @Test void fileImportRequiresAdminToken() throws Exception {
+    var file = new MockMultipartFile("file", "products.csv", "text/csv", "brand,name,slug,price,stock\nBrand,Name,name,1,0\n".getBytes());
+    mvc.perform(multipart("/api/admin/products/import-file").file(file)).andExpect(status().isUnauthorized());
+  }
+  @Test @WithMockUser(roles="CUSTOMER") void customerCannotUploadCatalogueFile() throws Exception {
+    var file = new MockMultipartFile("file", "products.csv", "text/csv", "brand,name,slug,price,stock\nBrand,Name,name,1,0\n".getBytes());
+    mvc.perform(multipart("/api/admin/products/import-file").file(file)).andExpect(status().isForbidden());
+  }
+  @Test @WithMockUser(roles="ADMIN") void adminCanUploadCatalogueFile() throws Exception {
+    var file = new MockMultipartFile("file", "products.csv", "text/csv", "brand,name,slug,price,stock\nBrand,Name,name,1,0\n".getBytes());
+    when(productImport.importRows(anyList())).thenReturn(List.of());
+    mvc.perform(multipart("/api/admin/products/import-file").file(file)).andExpect(status().isOk());
+    verify(productImport).importRows(argThat(rows -> rows.size() == 1 && rows.get(0).brand().equals("Brand")));
+  }
+  @Test @WithMockUser(roles="ADMIN") void jsonImportAcceptsBeautyBrandContractAndReturnsPerRowResult() throws Exception {
+    when(productImport.importRows(anyList())).thenReturn(List.of(new ProductImportService.Result(
+        2,"success","123456789012",42L,"https://storage.example/products/image.png",List.of())));
+    mvc.perform(post("/api/admin/products/import").contentType("application/json").content("""
+        {"rows":[{"rowNumber":2,"slug":"rose-serum","name":"Rose Serum","description":"Hydrating",
+        "brand":"Muse Beauty","category":"serums","price":"19.95","stock":"12","weightGrams":"50",
+        "badge":"New","featured":"true","imageUrl":"https://images.example/rose.png","imageAlt":"Bottle"}]}
+        """))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.results[0].status").value("success"))
+        .andExpect(jsonPath("$.results[0].sku").value("123456789012"))
+        .andExpect(jsonPath("$.results[0].productId").value(42))
+        .andExpect(jsonPath("$.results[0].imageUrl").value("https://storage.example/products/image.png"))
+        .andExpect(jsonPath("$.results[0].errors").isArray());
+    verify(productImport).importRows(argThat(rows -> rows.size() == 1 && rows.get(0).brand().equals("Muse Beauty")
+        && rows.get(0).category().equals("serums") && rows.get(0).weightGrams().equals("50")));
   }
   @Test @WithMockUser(roles="CUSTOMER") void customerCannotRequestProductImageUpload() throws Exception {
     mvc.perform(post("/api/admin/storage/product-images/upload-url").contentType("application/json").content("{\"contentType\":\"image/png\"}")).andExpect(status().isForbidden());

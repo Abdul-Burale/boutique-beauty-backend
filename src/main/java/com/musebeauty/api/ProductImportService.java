@@ -34,8 +34,15 @@ class ProductImportService {
     this.db = db; this.storage = storage; this.transactions = new TransactionTemplate(transactionManager); this.maxRows = maxRows; this.maxImageBytes=maxImageBytes;
   }
 
-  record Row(int rowNumber, String slug, String name, String description, String pet, String category,
-      String price, String stock, String weightGrams, String badge, String featured, String imageUrl, String imageAlt) {}
+  record Row(int rowNumber, String slug, String name, String description,
+      String brand, String category,
+      String price, String stock, String weightGrams, String badge, String featured, String imageUrl, String imageAlt,
+      String ingredients, String optionName, String optionValue) {
+    Row(int rowNumber, String slug, String name, String description, String brand, String category,
+        String price, String stock, String weightGrams, String badge, String featured, String imageUrl, String imageAlt) {
+      this(rowNumber,slug,name,description,brand,category,price,stock,weightGrams,badge,featured,imageUrl,imageAlt,null,null,null);
+    }
+  }
   record Error(String field, String code, String message) {}
   record Result(int rowNumber, String status, String sku, Long productId, String imageUrl, List<Error> errors) {}
 
@@ -86,11 +93,11 @@ class ProductImportService {
       try {
         Created created = transactions.execute(status -> {
           Long productId = insertId("insert into products(brand,name,slug,description,ingredients,image_url,image_alt,tag,category_id,weight_grams,featured) values(?,?,?,?,?,?,?,?,?,?,?)",
-              value(row.pet()), value(row.name()), slug, blankNull(row.description()), null, finalCloudUrl,
+              value(row.brand()), value(row.name()), slug, blankNull(row.description()), blankNull(row.ingredients()), finalCloudUrl,
               blankNull(row.imageAlt()), blankNull(row.badge()), finalCategoryId, weightGrams, featured);
           String sku = generateUniqueSku();
           Long variant = insertId("insert into product_variants(product_id,sku,option_name,option_value,price_minor) values(?,?,?,?,?)",
-              productId, sku, "Standard", "One size", priceMinor);
+              productId, sku, defaultValue(row.optionName(), "Standard"), defaultValue(row.optionValue(), "One size"), priceMinor);
           db.update("insert into inventory(variant_id,quantity) values(?,?)", variant, stock);
           return new Created(productId, sku);
         });
@@ -109,10 +116,12 @@ class ProductImportService {
 
   private List<Error> validate(Row row) {
     List<Error> errors = new ArrayList<>();
-    required(row.pet(),"pet",100,errors); required(row.name(),"name",180,errors);
+    required(row.brand(),"brand",100,errors); required(row.name(),"name",180,errors);
     String slug = value(row.slug());
     if (slug.isBlank() || slug.length()>200 || !slug.matches("[a-z0-9]+(?:-[a-z0-9]+)*")) errors.add(new Error("slug","INVALID_SLUG","Slug is required and must use lowercase letters, numbers, and single hyphens."));
-    max(row.description(),"description",4000,errors); max(row.imageAlt(),"imageAlt",500,errors); max(row.badge(),"badge",40,errors);
+    max(row.description(),"description",4000,errors); max(row.ingredients(),"ingredients",4000,errors);
+    max(row.imageAlt(),"imageAlt",500,errors); max(row.badge(),"badge",40,errors);
+    max(row.optionName(),"optionName",80,errors); max(row.optionValue(),"optionValue",120,errors);
     if (!value(row.imageUrl()).isBlank() && value(row.imageUrl()).length()>2000) errors.add(new Error("imageUrl","FIELD_TOO_LONG","Image URL must be 2000 characters or fewer."));
     return errors;
   }

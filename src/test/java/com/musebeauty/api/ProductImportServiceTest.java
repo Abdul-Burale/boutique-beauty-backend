@@ -62,6 +62,26 @@ class ProductImportServiceTest {
     assertThat(db.queryForObject("select count(*) from products", Integer.class)).isEqualTo(1);
   }
 
+  @Test void resolvesActiveCategoryByNameOrSlug() {
+    var byName = row(12,"cream-by-name","Cream by name","Muse","Serums","10","1","","","",null,null);
+    var bySlug = row(13,"cream-by-slug","Cream by slug","Muse","serums","10","1","","","",null,null);
+
+    var results = service.importRows(List.of(byName, bySlug));
+
+    assertThat(results).extracting(ProductImportService.Result::status).containsExactly("success", "success");
+    assertThat(db.queryForObject("select count(*) from products where category_id=1", Integer.class)).isEqualTo(2);
+  }
+
+  @Test void rejectsInactiveCategoryByNameOrSlug() {
+    db.update("update categories set active=false where slug='serums'");
+    var row = row(14,"inactive-category","Inactive category","Muse","serums","10","1","","","",null,null);
+
+    var result = service.importRows(List.of(row)).get(0);
+
+    assertThat(result.status()).isEqualTo("failure");
+    assertThat(result.errors()).extracting(ProductImportService.Error::code).contains("CATEGORY_NOT_FOUND");
+  }
+
   @Test void rejectsImportTooLarge() {
     var rows = java.util.Collections.nCopies(501, row(2,"a","A","Brand","","1","0","","","",null,null));
     assertThatThrownBy(() -> service.importRows(rows)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("500");
@@ -93,8 +113,8 @@ class ProductImportServiceTest {
         .hasMessageContaining("HTTPS");
   }
 
-  private ProductImportService.Row row(int n,String slug,String name,String pet,String category,String price,
+  private ProductImportService.Row row(int n,String slug,String name,String brand,String category,String price,
       String stock,String weight,String badge,String featured,String image,String alt) {
-    return new ProductImportService.Row(n,slug,name,"description",pet,category,price,stock,weight,badge,featured,image,alt);
+    return new ProductImportService.Row(n,slug,name,"description",brand,category,price,stock,weight,badge,featured,image,alt);
   }
 }

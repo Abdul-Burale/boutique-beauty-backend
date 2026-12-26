@@ -22,6 +22,10 @@ class ApiErrors {
     String message=e.getBindingResult().getFieldErrors().stream().findFirst().map(x->x.getField()+" "+x.getDefaultMessage()).orElse("Invalid request");
     return ResponseEntity.badRequest().body(Map.of("timestamp",Instant.now(),"status",400,"error","Bad Request","message",message));
   }
+  @ExceptionHandler(IllegalArgumentException.class)
+  ResponseEntity<?> badInput(IllegalArgumentException e) {
+    return ResponseEntity.badRequest().body(Map.of("timestamp",Instant.now(),"status",400,"error","Bad Request","message",e.getMessage()==null?"Invalid request":e.getMessage()));
+  }
   @ExceptionHandler(DataIntegrityViolationException.class)
   ResponseEntity<?> conflict(DataIntegrityViolationException e) {
     return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("timestamp",Instant.now(),"status",409,"error","Conflict","message","The request conflicts with an existing record or database constraint"));
