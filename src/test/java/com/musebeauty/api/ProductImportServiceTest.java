@@ -65,21 +65,24 @@ class ProductImportServiceTest {
   @Test void resolvesActiveCategoryByNameOrSlug() {
     var byName = row(12,"cream-by-name","Cream by name","Muse","Serums","10","1","","","",null,null);
     var bySlug = row(13,"cream-by-slug","Cream by slug","Muse","serums","10","1","","","",null,null);
+    var byId = row(15,"cream-by-id","Cream by ID","Muse","1","10","1","","","",null,null);
 
-    var results = service.importRows(List.of(byName, bySlug));
+    var results = service.importRows(List.of(byName, bySlug, byId));
 
-    assertThat(results).extracting(ProductImportService.Result::status).containsExactly("success", "success");
-    assertThat(db.queryForObject("select count(*) from products where category_id=1", Integer.class)).isEqualTo(2);
+    assertThat(results).extracting(ProductImportService.Result::status).containsExactly("success", "success", "success");
+    assertThat(db.queryForObject("select count(*) from products where category_id=1", Integer.class)).isEqualTo(3);
   }
 
-  @Test void rejectsInactiveCategoryByNameOrSlug() {
+  @Test void rejectsInactiveCategoryByIdOrSlug() {
     db.update("update categories set active=false where slug='serums'");
     var row = row(14,"inactive-category","Inactive category","Muse","serums","10","1","","","",null,null);
+    var idRow = row(16,"inactive-category-id","Inactive category ID","Muse","1","10","1","","","",null,null);
 
-    var result = service.importRows(List.of(row)).get(0);
+    var results = service.importRows(List.of(row, idRow));
 
-    assertThat(result.status()).isEqualTo("failure");
-    assertThat(result.errors()).extracting(ProductImportService.Error::code).contains("CATEGORY_NOT_FOUND");
+    assertThat(results).extracting(ProductImportService.Result::status).containsExactly("failure", "failure");
+    assertThat(results).allSatisfy(result -> assertThat(result.errors())
+        .extracting(ProductImportService.Error::code).contains("CATEGORY_NOT_FOUND"));
   }
 
   @Test void rejectsImportTooLarge() {

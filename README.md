@@ -90,7 +90,7 @@ Both import routes require a valid signed-in Supabase access token and an `ADMIN
 brand,name,Slug,category,badge,description,ingredients,image_url,price,stock,option_name,option_value
 ```
 
-`brand` maps to the product brand field. The pet site's `pet` column has no equivalent in this beauty catalog; beauty imports must use `brand`. `category` maps to the beauty category and must match an active category name or slug. `badge` maps to the product tag, `ingredients` is saved, and `option_name` / `option_value` set the first variant (defaulting to `Standard` / `One size`). Blank category is allowed. `price` is GBP with at most two decimal places; `stock` is a whole number. A batch has at most 500 product rows by default (`CATALOG_IMPORT_MAX_ROWS`), and a file can be at most 15 MB by default (`CATALOG_IMPORT_MAX_FILE_SIZE`).
+`brand` maps to the product brand field. The pet site's `pet` column has no equivalent in this beauty catalog; beauty imports must use `brand`. `category` maps to an active beauty category by numeric ID, name, or slug. Blank category is allowed. `badge` maps to the product tag, `ingredients` is saved, and `option_name` / `option_value` set the first variant (defaulting to `Standard` / `One size`). `price` is GBP with at most two decimal places; `stock` is a whole number. A batch has at most 500 product rows by default (`CATALOG_IMPORT_MAX_ROWS`), and a file can be at most 15 MB by default (`CATALOG_IMPORT_MAX_FILE_SIZE`).
 
 Example request:
 

@@ -63,12 +63,7 @@ class ProductImportService {
       }
       List<Error> errors = validate(row);
       String slug = value(row.slug());
-      Integer categoryId = null;
-      if (value(row.category()).length() > 0) {
-        var categories = db.query("select id from categories where active=true and (slug=? or lower(name)=lower(?))", (rs,n)->rs.getInt(1), value(row.category()), value(row.category()));
-        if (categories.isEmpty()) errors.add(new Error("category", "CATEGORY_NOT_FOUND", "Category must match an active category name or slug."));
-        else categoryId = categories.get(0);
-      }
+      Long categoryId = resolveCategoryId(row.category(), errors);
       Integer priceMinor = parseMoney(row.price(), errors);
       Integer stock = parseInteger(row.stock(), "stock", 0, 1_000_000, errors);
       Integer weightGrams = optionalInteger(row.weightGrams(), "weightGrams", 0, 1_000_000, errors);
@@ -88,7 +83,7 @@ class ProductImportService {
           results.add(failure(rowNumber,"imageUrl","IMAGE_STORAGE_FAILED",ex.getMessage())); continue;
         }
       }
-      final Integer finalCategoryId = categoryId;
+      final Long finalCategoryId = categoryId;
       final String finalCloudUrl = cloudUrl;
       try {
         Created created = transactions.execute(status -> {
@@ -124,6 +119,27 @@ class ProductImportService {
     max(row.optionName(),"optionName",80,errors); max(row.optionValue(),"optionValue",120,errors);
     if (!value(row.imageUrl()).isBlank() && value(row.imageUrl()).length()>2000) errors.add(new Error("imageUrl","FIELD_TOO_LONG","Image URL must be 2000 characters or fewer."));
     return errors;
+  }
+  private Long resolveCategoryId(String raw, List<Error> errors) {
+    String category = value(raw);
+    if (category.isBlank()) return null;
+    List<Long> ids = List.of();
+    if (category.matches("[0-9]+")) {
+      try {
+        ids = db.query("select id from categories where active=true and id=?", (rs,n)->rs.getLong(1), Long.parseLong(category));
+      } catch (NumberFormatException ignored) {
+        // An oversized numeric category value cannot be a valid database ID.
+      }
+    }
+    if (ids.isEmpty()) {
+      ids = db.query("select id from categories where active=true and (slug=? or lower(name)=lower(?))",
+          (rs,n)->rs.getLong(1), category, category);
+    }
+    if (ids.isEmpty()) {
+      errors.add(new Error("category", "CATEGORY_NOT_FOUND", "Category must match an active category ID, name, or slug."));
+      return null;
+    }
+    return ids.get(0);
   }
   private Long insertId(String sql,Object... values) {
     var keyHolder = new org.springframework.jdbc.support.GeneratedKeyHolder();
